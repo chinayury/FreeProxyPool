@@ -32,6 +32,7 @@
 """
 import argparse
 import fnmatch
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import shutil
@@ -127,8 +128,8 @@ def layer_test(root: str) -> str:
 
 def layer_audit(root: str) -> str:
     """依赖漏洞扫描。没装 pip-audit 就跳过（由 CI 负责装）。"""
-    if not _has("pip-audit"):
-        print("  未找到 pip-audit，跳过（CI 里应先安装它）")
+    if find_spec("pip_audit") is None:
+        print("  当前 Python 环境未安装 pip-audit，跳过（CI 里应先安装它）")
         return SKIP
     code = _run([sys.executable, "-m", "pip_audit", "-r",
                  os.path.join(root, "requirements.txt")], root)

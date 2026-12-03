@@ -3415,6 +3415,7 @@ def test_sdk_client():
 
 def test_ci_gate():
     section("分层门禁：按改动路径决定跑哪些层")
+    from unittest.mock import patch
     from ..tools import ci_gate
 
     check("改 .py → lint + test",
@@ -3433,6 +3434,18 @@ def test_ci_gate():
           ci_gate.layers_for_paths(["docs/00-项目总览.md"]))
     check("四层齐全", set(ci_gate.LAYERS) == {"lint", "test", "audit", "build"},
           ci_gate.LAYERS)
+
+    with patch.dict(os.environ, {"PATH": ""}), patch.object(ci_gate, "find_spec", return_value=None), \
+            patch.object(ci_gate, "_run") as run:
+        check("当前环境缺少审计模块时跳过", ci_gate.layer_audit(str(_ROOT)) == ci_gate.SKIP)
+        run.assert_not_called()
+
+    with patch.dict(os.environ, {"PATH": ""}), patch.object(ci_gate, "find_spec", return_value=object()), \
+            patch.object(ci_gate, "_run", return_value=0) as run:
+        check("启动脚本不在 PATH 时仍运行已安装的审计模块", ci_gate.layer_audit(str(_ROOT)) == ci_gate.PASS)
+        run.assert_called_once_with(
+            [sys.executable, "-m", "pip_audit", "-r", str(_ROOT / "requirements.txt")], str(_ROOT)
+        )
 
 
 def test_daily_snapshot():
