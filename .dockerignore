@@ -36,6 +36,13 @@ htmlcov/
 .zcode/
 .github/
 
+# 文档素材与社区文件不进入运行镜像
+docs/assets/
+CONTRIBUTING.md
+SECURITY.md
+CODE_OF_CONDUCT.md
+ROADMAP.md
+
 # 旧版本快照目录
 v0.*/
 
