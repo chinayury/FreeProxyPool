@@ -20,11 +20,11 @@ v0.1.0 新增：``check`` 子命令 —— 单代理深度诊断（借鉴 docs/0
 回答"这个代理为什么不能用"，输出 TCP / HTTP / HTTPS 分层延迟、出口 IP、
 匿名度、地域与最终判定（excellent / limited / unusable）。
 """
+import platform
 import sys
 
 import click
 
-from . import setting
 from .core.version import VERSION
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
@@ -111,7 +111,7 @@ def version_cmd():
     """打印版本与运行信息。"""
     click.echo("FreeProxyPool %s" % VERSION)
     click.echo("Python    %s" % sys.version.split()[0])
-    click.echo("Platform  %s" % setting.HOST)
+    click.echo("Platform  %s" % platform.platform())
 
 
 @cli.command(name="config")

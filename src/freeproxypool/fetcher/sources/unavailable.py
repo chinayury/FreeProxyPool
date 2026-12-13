@@ -77,3 +77,65 @@ class ProxiflyFetcher(BaseFetcher):
     url = "https://proxifly.dev/free-proxy"
     enabled = False
     status_note = "正文为 JS 动态加载，requests 只能拿到空壳页面；已知 API 端点返回空响应。需无头浏览器或反向其内部 API。"
+
+
+# ---- 2026-12-12 核实：以下 GitHub 原始列表的仓库已被删除，或上游文件已移除 ----
+# 定义保留在此而不是直接删掉：管理后台仍能看到源名与失效原因，
+# 已经写进配置中心的启停 / URL 覆盖也不会因为源名消失而变成悬空配置。
+# 这些源一律清空抓取地址（urls = []）：即使被误开启，也不会再向
+# 已失效的端点发请求；原地址写在 status_note 里留痕。
+
+
+class TheSpeedXFetcher(BaseFetcher):
+    """TheSpeedX/PROXY-List —— 原独立的 HTTPS 子列表。"""
+
+    name = "thespeedx"
+    url = "https://github.com/TheSpeedX/PROXY-List"
+    urls = []
+    enabled = False
+    status_note = ("上游 https.txt 已从仓库移除（2026-12-12 核实返回 404，"
+                   "现仅保留 http.txt / socks4.txt / socks5.txt）。"
+                   "HTTP 列表已由 thespeedx_http 源采集，本源无需恢复。")
+
+
+class PrxchkFetcher(BaseFetcher):
+    """prxchk/proxy-list。"""
+
+    name = "prxchk"
+    url = "https://github.com/prxchk/proxy-list"
+    urls = []
+    enabled = False
+    status_note = ("列表自 2024-04 起停更（2026-12-12 核实最后提交仍为 2024-04-13，仅 58 条），"
+                   "代理几乎全部失效。原路径 proxies/http.txt 已 404；"
+                   "如日后恢复更新，现存地址为仓库根目录的 http.txt。")
+
+
+class Rx4096Fetcher(BaseFetcher):
+    """RX4096/proxy-list。"""
+
+    name = "rx4096"
+    url = "https://github.com/RX4096/proxy-list"
+    urls = []
+    enabled = False
+    status_note = ("仓库已删除（2026-12-12 核实 GitHub 与原列表地址 online/http.txt、"
+                   "online/https.txt 均返回 404）。")
+
+
+class MertguvencliFetcher(BaseFetcher):
+    """mertguvencli/http-proxy-list。"""
+
+    name = "mertguvencli"
+    url = "https://github.com/mertguvencli/http-proxy-list"
+    urls = []
+    enabled = False
+    status_note = "仓库已删除（2026-12-12 核实 GitHub 与原列表地址 proxy-list/data.txt 均返回 404）。"
+
+
+class UptimerBotFetcher(BaseFetcher):
+    """UptimerBot/proxy-list。"""
+
+    name = "uptimerbot"
+    url = "https://github.com/UptimerBot/proxy-list"
+    urls = []
+    enabled = False
+    status_note = "仓库已删除（2026-12-12 核实 GitHub 与原列表地址 proxies/http.txt 均返回 404）。"

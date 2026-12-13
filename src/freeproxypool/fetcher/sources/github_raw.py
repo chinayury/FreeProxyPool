@@ -15,23 +15,12 @@ class TheSpeedXHttpFetcher(BaseFetcher):
     urls = ["https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt"]
 
 
-class TheSpeedXFetcher(BaseFetcher):
-    """TheSpeedX/PROXY-List — HTTPS 列表（代理支持 CONNECT 隧道的部分）。"""
-
-    name = "thespeedx"
-    url = "https://github.com/TheSpeedX/PROXY-List"
-    urls = ["https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/https.txt"]
-
-
 class MonosansFetcher(BaseFetcher):
-    """monosans/proxy-list — 附带匿名代理子列表。"""
+    """monosans/proxy-list — HTTP 列表。"""
 
     name = "monosans"
     url = "https://github.com/monosans/proxy-list"
-    urls = [
-        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies_anonymous/http.txt",
-    ]
+    urls = ["https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"]
 
 
 class JetkaiFetcher(BaseFetcher):
@@ -53,14 +42,6 @@ class MuRongPigFetcher(BaseFetcher):
     urls = ["https://raw.githubusercontent.com/MuRongPIG/Proxy-Master/main/http.txt"]
 
 
-class PrxchkFetcher(BaseFetcher):
-    """prxchk/proxy-list — 带质量评分字段，取 ``proxies/http.txt``。"""
-
-    name = "prxchk"
-    url = "https://github.com/prxchk/proxy-list"
-    urls = ["https://raw.githubusercontent.com/prxchk/proxy-list/main/proxies/http.txt"]
-
-
 class ProxyListToFetcher(BaseFetcher):
     name = "proxylistto"
     url = "https://github.com/proxylist-to/proxy-list"
@@ -73,25 +54,10 @@ class RdavydovFetcher(BaseFetcher):
     urls = ["https://raw.githubusercontent.com/rdavydov/proxy-list/main/proxies/http.txt"]
 
 
-class Rx4096Fetcher(BaseFetcher):
-    name = "rx4096"
-    url = "https://github.com/RX4096/proxy-list"
-    urls = [
-        "https://raw.githubusercontent.com/RX4096/proxy-list/main/online/http.txt",
-        "https://raw.githubusercontent.com/RX4096/proxy-list/main/online/https.txt",
-    ]
-
-
 class IplocateFetcher(BaseFetcher):
     name = "iplocate"
     url = "https://github.com/iplocate/free-proxy-list"
     urls = ["https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/http.txt"]
-
-
-class MertguvencliFetcher(BaseFetcher):
-    name = "mertguvencli"
-    url = "https://github.com/mertguvencli/http-proxy-list"
-    urls = ["https://raw.githubusercontent.com/mertguvencli/http-proxy-list/main/proxy-list/data.txt"]
 
 
 class Proxy4parsingFetcher(BaseFetcher):
@@ -104,12 +70,6 @@ class HendrikbgrFetcher(BaseFetcher):
     name = "hendrikbgr"
     url = "https://github.com/hendrikbgr/Free-Proxy-Repo"
     urls = ["https://raw.githubusercontent.com/hendrikbgr/Free-Proxy-Repo/master/proxy_list.txt"]
-
-
-class UptimerBotFetcher(BaseFetcher):
-    name = "uptimerbot"
-    url = "https://github.com/UptimerBot/proxy-list"
-    urls = ["https://raw.githubusercontent.com/UptimerBot/proxy-list/main/proxies/http.txt"]
 
 
 class ClarketmFetcher(BaseFetcher):
@@ -135,3 +95,23 @@ class ProxyScrapeFetcher(BaseFetcher):
         "https://api.proxyscrape.com/v4/free-proxy-list/get"
         "?request=display_proxies&protocol=http&proxy_format=ipport&format=text"
     ]
+
+
+class ErcinDedeogluFetcher(BaseFetcher):
+    """ErcinDedeoglu/proxies —— 体量较大，默认禁用，按需开启。
+
+    与 :class:`fetcher.sources.socks.HookzofSocks5Fetcher` 是同一个取舍：
+    列表有 6.5 万条，单源就能填满采集队列。保留定义是为了让"需要更多
+    HTTP 供给"的部署可以在管理后台一键开启，而不用自己找地址、改代码。
+
+    实测（2026-12-13，方法与数据见 docs/06）：去重后约 3.6 万条是现有
+    默认源没有的；抽样 100 条的单轮通过率约 7%（现有最大源约 2%）。
+    """
+
+    name = "ercindededeoglu"
+    url = "https://github.com/ErcinDedeoglu/proxies"
+    urls = ["https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/http.txt"]
+    enabled = False
+    status_note = ("单列表约 6.5 万条（其中约 3.6 万条为现有默认源所没有），单源即可填满 5 万条采集队列，"
+                   "会挤掉其它来源；默认禁用，需要更多 HTTP 供给时在后台单独启用。"
+                   "2026-12-13 抽样单轮通过率约 7%（现有最大源约 2%）。")

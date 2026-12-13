@@ -208,3 +208,12 @@
 - 新增管理后台、架构、CLI 诊断、API 动图与社交预览素材，并补充常见问题、参与贡献、安全政策、社区行为准则和 Roadmap。
 - 优化 GitHub 仓库 Description、Topics 与 Homepage，提升搜索发现与首次访问转化。
 - Docker 构建上下文排除文档素材与社区文件，避免运行镜像体积无关增长。
+
+## [v0.2.7] - 2026-12-14
+
+- 停用五个已失效的采集源（`thespeedx`、`prxchk`、`rx4096`、`mertguvencli`、`uptimerbot`）：上游仓库已删除或列表文件已移除，这些源不再产出代理。定义保留并注明失效原因，同时清空抓取地址，即使被误开启也不会再向失效端点发请求。受影响文件：`fetcher/sources/unavailable.py`、`fetcher/sources/github_raw.py`。
+- `monosans` 去掉已被上游移除的匿名子列表地址。受影响文件：`fetcher/sources/github_raw.py`。
+- 新增可选采集源 `ercindededeoglu`，默认禁用：单列表约 6.5 万条，会填满采集队列，需要更多 HTTP 供给时可在管理后台单独启用。受影响文件：`fetcher/sources/github_raw.py`。
+- 修复 `freeproxypool version` 把网关监听地址显示为 `Platform` 的问题，现输出真实运行平台。受影响文件：`proxyPool.py`。
+- 自检新增 CLI `version` 与采集源目录两组检查，并校验 README、项目介绍中的采集源数量与注册表一致。受影响文件：`tests/run_selftest.py`。
+- 记录同赛道项目复核结论与候选列表实测数据。受影响文件：`docs/06-调研与借鉴.md`。

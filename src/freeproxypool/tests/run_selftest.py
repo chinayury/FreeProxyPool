@@ -10,7 +10,7 @@
 
 覆盖范围：
 
-* 版本单一来源一致性
+* 版本单一来源一致性、CLI `version` 命令输出
 * IP / 代理地址 / 地域 / URL 白名单校验（含畸形输入）
 * 敏感信息脱敏
 * 密码哈希与强度策略
@@ -20,6 +20,7 @@
 * 分发策略与复用限制
 * 网关鉴权链路：API Key、限流、会话、CSRF、ADMIN_ENABLED
 * 采集源解析与"抓到 0 条即判失败"的熔断语义
+* 采集源目录：失效源默认禁用并留痕、超大源默认禁用、文档源数量与注册表一致
 * 延迟分层 tier：阈值判定、参数校验、筛选与分布统计
 """
 import json
@@ -1308,6 +1309,93 @@ def test_fetchers():
         cc._bump_cache()
 
 
+def test_version_command():
+    section("CLI version 命令")
+    import platform
+
+    from click.testing import CliRunner
+    from .. import setting
+    from ..core.version import VERSION
+    from ..proxyPool import cli
+
+    result = CliRunner().invoke(cli, ["version"])
+    check("version 命令正常退出", result.exit_code == 0, result.output)
+    lines = [ln for ln in result.output.splitlines() if ln.strip()]
+    check("version 输出三行信息", len(lines) == 3, lines)
+    check("version 首行是当前版本",
+          bool(lines) and lines[0].split()[-1] == VERSION, lines[:1])
+    check("version 次行是 Python 版本",
+          len(lines) > 1 and lines[1].split()[-1] == sys.version.split()[0], lines[1:2])
+
+    # 回归：旧实现把网关监听地址（setting.HOST）打在了 Platform 标签下
+    platform_line = next((ln for ln in lines if ln.startswith("Platform")), "")
+    check("Platform 行是真实平台而非监听地址",
+          bool(platform_line) and setting.HOST not in platform_line, platform_line)
+    check("Platform 行与运行平台一致",
+          bool(platform_line) and platform_line.split(None, 1)[1].strip() == platform.platform(),
+          platform_line)
+
+
+def test_source_catalog():
+    section("采集源目录：失效源留痕、超大源默认禁用、文档数量同步")
+    from ..fetcher.registry import discover
+
+    sources = {cls.name: cls for cls in discover()}
+
+    # 2026-12-12 核实：上游仓库被删除，或列表文件已被上游移除。
+    # 定义必须保留（后台可见；已写入配置中心的启停 / URL 覆盖不悬空），但不得默认参与采集。
+    retired = ("thespeedx", "prxchk", "rx4096", "mertguvencli", "uptimerbot")
+    for name in retired:
+        cls = sources.get(name)
+        check("失效源 %s 保留定义" % name, cls is not None)
+        check("失效源 %s 默认禁用并写明原因" % name,
+              cls is not None and cls.enabled is False and bool(cls.status_note),
+              getattr(cls, "enabled", None))
+        check("失效源 %s 不再保留抓取地址" % name,
+              cls is not None and cls.urls == [],
+              getattr(cls, "urls", None))
+
+    # 与 hookzof 同一取舍：单源即可填满采集队列，默认禁用，留给用户按需开启
+    oversized = {"ercindededeoglu": "http"}
+    for name, proto in oversized.items():
+        cls = sources.get(name)
+        check("超大源 %s 保留定义" % name, cls is not None)
+        check("超大源 %s 默认禁用并写明体量" % name,
+              cls is not None and cls.enabled is False and "万条" in cls.status_note,
+              getattr(cls, "status_note", None))
+        check("超大源 %s 地址与协议声明正确" % name,
+              cls is not None and bool(cls.urls) and cls.protocol == proto,
+              getattr(cls, "protocol", None))
+
+    enabled = [cls for cls in sources.values() if getattr(cls, "enabled", True)]
+    enabled_names = {cls.name for cls in enabled}
+    check("默认启用的源不含失效源与超大源",
+          not (set(retired) | set(oversized)) & enabled_names,
+          sorted((set(retired) | set(oversized)) & enabled_names))
+    # 停用说明只属于被停用的源：启用的源若带着说明，多半是失效后忘了关
+    check("默认启用的源不带停用说明",
+          all(not getattr(cls, "status_note", "") for cls in enabled),
+          [cls.name for cls in enabled if getattr(cls, "status_note", "")])
+
+    # 回归：monosans 的匿名子列表已被上游移除，不得再作为抓取地址
+    mono = sources.get("monosans")
+    check("monosans 不再引用已移除的匿名子列表",
+          mono is not None and bool(mono.urls) and all("proxies_anonymous" not in u for u in mono.urls),
+          getattr(mono, "urls", None))
+
+    # 文档里的"总数 / 默认启用数"必须与注册表一致（文档与代码同步门禁）
+    for rel in ("README.md", os.path.join("docs", "01-项目介绍与架构.md")):
+        path = os.path.join(_ROOT, rel)
+        if not os.path.isfile(path):
+            check("%s 采集源数量与注册表一致" % rel, False, "文件不在构建上下文里")
+            continue
+        with open(path, "r", encoding="utf-8") as fp:
+            found = re.findall(r"(\d+)\s*个采集源（(\d+)\s*个默认启用）", fp.read())
+        check("%s 采集源数量与注册表一致" % rel,
+              found == [(str(len(sources)), str(len(enabled)))],
+              {"文档": found, "注册表": (len(sources), len(enabled))})
+
+
 def test_fetch_zero_result_trips():
     section("抓到 0 条即判失败（熔断语义修复）")
     from .. import config_center as cc
@@ -2351,6 +2439,12 @@ def test_socks_sources():
               cls is not None and cls.protocol == expect,
               getattr(cls, "protocol", None))
         check("源 %s 有抓取地址" % name,
+              cls is not None and bool(cls.urls), getattr(cls, "urls", None))
+
+    # 默认禁用的超大源仍保留真实可用的地址，用户按需开启后立即可用
+    for name in ("hookzof_socks5",):
+        cls = get_fetcher(name)
+        check("超大源 %s 保留可用的抓取地址" % name,
               cls is not None and bool(cls.urls), getattr(cls, "urls", None))
 
     hook = get_fetcher("hookzof_socks5")
@@ -3560,14 +3654,14 @@ def main() -> int:
     print("\033[1mFreeProxyPool 自检\033[0m")
     print("=" * 56)
 
-    for fn in (test_version, test_version_anchors, test_iputil, test_redact, test_security,
+    for fn in (test_version, test_version_anchors, test_version_command, test_iputil, test_redact, test_security,
                test_config_fail_closed, test_config_validation,
                test_login_lock_key, test_validators,
                test_storage, test_blacklist, test_blacklist_backoff_integration,
                test_queue, test_queue_payload,
                test_dispatch, test_gateway, test_admin_chain,
                test_rate_limit, test_trusted_proxy,
-               test_fetchers, test_fetch_zero_result_trips,
+               test_fetchers, test_fetch_zero_result_trips, test_source_catalog,
                test_logging,
                test_proxy_model, test_region_helpers,
                test_check_stats_invariant, test_dead_proxy_backoff_pipeline,
