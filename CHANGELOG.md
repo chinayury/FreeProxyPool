@@ -206,7 +206,7 @@
 
 ### 许可变更
 
-- 仓库许可证由 AGPL-3.0-or-later 变更为 MIT。版权方为唯一作者，无内嵌第三方源码，运行时依赖均为 MIT / BSD / Apache-2.0，不存在 AGPL 传染性约束。原许可证全文备份为 `LICENSE.AGPL-3.0-or-later.bak`，历史版本（v0.2.7 及更早）仍适用其原发布时的许可条款，本次变更仅对本次及之后的新版本生效。受影响文件：`LICENSE`、`pyproject.toml`、`README.md`、`CONTRIBUTING.md`、`docs/01-项目介绍与架构.md`、`docs/07-常见问题.md`。
+- 仓库许可证由 AGPL-3.0-or-later 变更为 MIT。版权方为唯一作者，无内嵌第三方源码，运行时依赖均为 MIT / BSD / Apache-2.0，不存在 AGPL 传染性约束。历史版本（v0.2.7 及更早）仍适用其原发布时的许可条款，本次变更仅对本次及之后的新版本生效；仓库内不再保留原许可证全文，历史版本许可条款可从提交 `1aea2aa` 取回。受影响文件：`LICENSE`、`pyproject.toml`、`README.md`、`CONTRIBUTING.md`、`docs/01-项目介绍与架构.md`、`docs/07-常见问题.md`。
 
 ## [Unreleased] - 2026-12-11
 
