@@ -71,4 +71,4 @@ git diff --check
 
 ## 许可证
 
-提交即表示你同意以本项目的 [AGPL-3.0-or-later](LICENSE) 许可证发布你的贡献。
+提交即表示你同意以本项目的 [MIT License](LICENSE) 发布你的贡献。
