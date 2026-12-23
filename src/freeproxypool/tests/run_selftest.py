@@ -727,6 +727,9 @@ def test_queue():
         queue.push_many(big)
         check("超出上限时截断（修复无界增长 OOM 风险）",
               queue.depth() <= 3, queue.depth())
+        kept = queue.pop_batch(10)
+        check("超限裁剪保留最新入队的数据（丢弃最旧的）",
+              kept == ["10.0.3.1:80", "10.0.3.2:80", "10.0.3.3:80"], kept)
     finally:
         cc.get_redis = original
         cc._bump_cache()

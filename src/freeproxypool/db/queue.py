@@ -139,8 +139,12 @@ class ProxyQueue:
             results = pipe.execute()
             depth = int(results[-1] or 0)
             if depth > max_len:
-                # 丢弃最旧的 depth - max_len 条（队列头部），保留最新数据
-                self.conn.ltrim(QUEUE_KEY, depth - max_len, -1)
+                # LPUSH 入队：索引 0 是最新入队的头部，尾部（-1）才是最旧的。
+                # 保留头部最新的 max_len 条（索引 0..max_len-1），丢弃更旧的尾部，
+                # 让新采集到的代理优先获得校验机会。
+                # （2026-12-23 修正：原 LTRIM depth-max_len -1 保留的是尾部旧数据，
+                # 把刚入队的新数据裁掉了，与设计相反。）
+                self.conn.ltrim(QUEUE_KEY, 0, max_len - 1)
                 depth = max_len
         except Exception:
             # 队列写入失败：整体回退为逐条写入，尽量不丢

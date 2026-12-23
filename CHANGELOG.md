@@ -223,3 +223,17 @@
 - 修复 `freeproxypool version` 把网关监听地址显示为 `Platform` 的问题，现输出真实运行平台。受影响文件：`proxyPool.py`。
 - 自检新增 CLI `version` 与采集源目录两组检查，并校验 README、项目介绍中的采集源数量与注册表一致。受影响文件：`tests/run_selftest.py`。
 - 记录同赛道项目复核结论与候选列表实测数据。受影响文件：`docs/06-调研与借鉴.md`。
+
+## [v0.3.0] - 2026-12-23
+
+### 许可变更
+
+- 仓库许可证由 AGPL-3.0-or-later 变更为 MIT（提交 `b1a2223`、`7f3751e`；变更说明见上方 2026-12-16 条目）。v0.2.7 及更早版本仍适用其原发布时的许可条款；自本版本起以 MIT License 发布。
+
+### 修复
+
+- 待验队列超限裁剪方向修正：`ProxyQueue.push_many` 在队列深度超过 `QUEUE_MAX_LEN` 时，`LTRIM` 范围写反，保留的是队列尾部的旧数据、丢掉刚入队的新数据，与「丢弃最旧、保留最新」的设计相反。改为保留头部最新 `max_len` 条（索引 0..max_len-1），积压时新采集到的代理优先获得校验机会。受影响文件：`db/queue.py`、`tests/run_selftest.py`。
+
+### 改进
+
+- `docs/screenshots/`（站点文章发布流程的本地截图暂存目录）加入 `.gitignore`，保持工作区干净。受影响文件：`.gitignore`。

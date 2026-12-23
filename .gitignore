@@ -34,6 +34,9 @@ config.json
 *.tar.gz
 app.tar.gz
 
+# ===== 站点文章截图暂存（发布流程本地使用，不入库） =====
+docs/screenshots/
+
 # ===== 编辑器 / 工具状态 =====
 .idea/
 .vscode/
