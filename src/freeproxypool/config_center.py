@@ -818,6 +818,59 @@ def record_fetcher_stat(name: str, count: int, *, trip_until: str = "") -> None:
         pass
 
 
+def record_fetcher_outcome(name: str, passed: int, checked: int) -> None:
+    """累加单源校验结果（通过数/有效校验数），供入队质量排序使用。
+
+    与 ``record_fetcher_stat`` 共用 ``fetcher:<name>`` 同一份 JSON，
+    独立字段 ``passed`` / ``checked``，不覆盖采集条数统计。失败不影响主流程。
+    """
+    checked = max(0, int(checked))
+    passed = max(0, min(int(passed), checked))
+    if checked == 0:
+        return
+    try:
+        conn = get_redis()
+        raw = conn.hget(KEY_STAT, "fetcher:%s" % name)
+        try:
+            stat = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            stat = {}
+        stat["checked"] = int(stat.get("checked", 0) or 0) + checked
+        stat["passed"] = int(stat.get("passed", 0) or 0) + passed
+        conn.hset(KEY_STAT, "fetcher:%s" % name, json.dumps(stat, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def get_fetcher_quality() -> dict:
+    """返回 ``{源名: (passed, checked)}``；Redis 异常时返回空字典。
+
+    读取失败时采集端按默认中性质量 0.5 处理，不会阻塞入队。
+    """
+    result = {}
+    try:
+        data = get_redis().hgetall(KEY_STAT) or {}
+    except Exception:
+        return result
+    for key, raw in data.items():
+        if not str(key).startswith("fetcher:"):
+            continue
+        try:
+            stat = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(stat, dict):
+            continue
+        try:
+            checked = int(stat.get("checked", 0) or 0)
+            passed = int(stat.get("passed", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if checked > 0:
+            result[str(key)[len("fetcher:"):]] = (max(0, passed), checked)
+    return result
+
+
 def record_collector_stat(count: int) -> None:
     """记录采集服务整体统计（独立命名空间，不污染 fetcher:*）。"""
     try:
@@ -1082,6 +1135,7 @@ __all__ = [
     "set_many", "reset", "coerce", "reset_connection_pool",
     "list_fetchers", "set_fetcher", "reset_fetcher", "is_fetcher_enabled",
     "get_fetcher_urls", "set_fetcher_urls", "record_fetcher_stat",
+    "record_fetcher_outcome", "get_fetcher_quality",
     "record_collector_stat", "is_known_fetcher", "breaker_state", "set_breaker",
     "trigger", "consume_trigger",
     "mark_stat", "get_stat", "get_stat_float",

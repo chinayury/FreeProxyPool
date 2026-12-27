@@ -784,6 +784,79 @@ def test_queue_payload():
           queue2.push_many([{"proxy": "9.2.2.1:80", "source": "y"}]) == 0)
 
 
+def test_queue_admission_quality():
+    section("按来源质量排序入队")
+    from .. import config_center as cc
+    from ..db.queue import ProxyQueue, decode
+    from ..helper.fetch import order_for_admission
+    from ..services import validator as vmod
+    from .fake_redis import FakeRedis
+
+    quality = {"good": (90, 100), "bad": (1, 100)}
+    items = [
+        {"proxy": "1.1.1.1:80", "source": ["good"]},
+        {"proxy": "2.2.2.2:80", "source": ["bad"]},
+        {"proxy": "3.3.3.3:80", "source": ["unknown"]},
+        {"proxy": "4.4.4.4:80", "source": "bad/good"},
+    ]
+    ordered = order_for_admission(items, quality)
+    order = [item["proxy"] for item in ordered]
+    check("低质量来源排在最前（裁剪时先丢弃）", order[0] == "2.2.2.2:80", order)
+    check("高质量来源排在最后（裁剪时优先保留）",
+          order[-2:] == ["1.1.1.1:80", "4.4.4.4:80"], order)
+    check("未知来源按中性质量排在中间",
+          order.index("3.3.3.3:80") > order.index("2.2.2.2:80")
+          and order.index("3.3.3.3:80") < order.index("1.1.1.1:80"), order)
+    check("多来源取最高质量", order.index("4.4.4.4:80") > order.index("3.3.3.3:80"), order)
+    check("空输入返回空列表", order_for_admission([], quality) == [])
+    check("质量表为空时不报错且保持条数",
+          len(order_for_admission(items, None)) == len(items))
+
+    fake = FakeRedis()
+    original = cc.get_redis
+    cc.get_redis = lambda: fake
+    try:
+        fake.hset(cc.KEY_CONFIG, "QUEUE_MAX_LEN", "2")
+        cc._bump_cache()
+        cc.record_fetcher_outcome("goodsrc", 99, 100)
+        cc.record_fetcher_outcome("badsrc", 1, 100)
+        cc.record_fetcher_outcome("goodsrc", 1, 1)
+        q = cc.get_fetcher_quality()
+        check("质量统计按来源累计", q.get("goodsrc") == (100, 101), q)
+        check("低质量来源单独累计", q.get("badsrc") == (1, 100), q)
+        cc.record_fetcher_stat("goodsrc", 12)
+        q = cc.get_fetcher_quality()
+        check("采集条数统计不覆盖质量统计", q.get("goodsrc") == (100, 101), q)
+
+        # 校验端按来源记录结果（deferred 与未落账条目不参与）
+        p1 = decode('{"p":"8.8.8.1:80","s":"goodsrc"}')
+        p1._check_outcome = "pass"
+        p2 = decode('{"p":"8.8.8.2:80","s":"goodsrc/badsrc"}')
+        p2._check_outcome = "fail_tcp"
+        p3 = decode('{"p":"8.8.8.3:80","s":"goodsrc"}')
+        p3._check_outcome = "deferred"
+        p4 = decode('{"p":"8.8.8.4:80","s":"goodsrc"}')
+        vmod._record_source_outcomes([p1, p2, p3, p4])
+        q = cc.get_fetcher_quality()
+        check("校验通过计入来源质量", q.get("goodsrc") == (101, 103), q)
+        check("多来源结果分别计入各自来源", q.get("badsrc") == (1, 101), q)
+
+        # 端到端：候选超额裁剪时保留高质量来源的代理
+        queue = ProxyQueue(fake)
+        candidates = [
+            {"proxy": "7.7.7.1:80", "source": "badsrc"},
+            {"proxy": "7.7.7.2:80", "source": "unknownsrc"},
+            {"proxy": "7.7.7.3:80", "source": "goodsrc"},
+        ]
+        queue.push_many(order_for_admission(candidates, cc.get_fetcher_quality()))
+        kept = [decode(raw).proxy for raw in queue.pop_batch(10)]
+        check("超额裁剪保留高质量来源的代理",
+              "7.7.7.3:80" in kept and "7.7.7.1:80" not in kept, kept)
+    finally:
+        cc.get_redis = original
+        cc._bump_cache()
+
+
 # =====================================================================
 # 8. 分发策略与复用限制
 # =====================================================================
@@ -3661,7 +3734,7 @@ def main() -> int:
                test_config_fail_closed, test_config_validation,
                test_login_lock_key, test_validators,
                test_storage, test_blacklist, test_blacklist_backoff_integration,
-               test_queue, test_queue_payload,
+               test_queue, test_queue_payload, test_queue_admission_quality,
                test_dispatch, test_gateway, test_admin_chain,
                test_rate_limit, test_trusted_proxy,
                test_fetchers, test_fetch_zero_result_trips, test_source_catalog,

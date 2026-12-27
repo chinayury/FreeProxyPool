@@ -100,6 +100,43 @@ def _already_known(store, proxy_str: str) -> bool:
     return False
 
 
+def order_for_admission(proxies: List[dict], quality: dict = None) -> List[dict]:
+    """按来源质量升序排列采集结果，高质量条目排在末尾。
+
+    队列为 ``LPUSH`` 入队、超限时 ``LTRIM 0 max_len-1`` 保留头部——
+    即**最后入队的条目优先留下**。因此把高质量来源的代理放在列表末尾，
+    让它最后 LPUSH、落在头部，在候选超额被裁剪时优先保留。
+
+    来源质量 = 该条目所有来源中最高的拉普拉斯平滑通过率
+    ``(passed + 1) / (checked + 2)``；未知来源取中性 0.5。
+    排序是稳定的（同分保持原有地址顺序），空/异常输入原样返回。
+    """
+    items = list(proxies or [])
+    if not items:
+        return []
+    quality = quality or {}
+
+    def _score(item):
+        names = item.get("source") if isinstance(item, dict) else None
+        if isinstance(names, str):
+            names = names.split("/")
+        scores = []
+        for name in names or []:
+            stats = quality.get(str(name).strip())
+            try:
+                passed, checked = int(stats[0]), int(stats[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if checked > 0:
+                scores.append((max(0, passed) + 1.0) / (checked + 2.0))
+        return max(scores) if scores else 0.5
+
+    try:
+        return sorted(items, key=_score)
+    except Exception:
+        return items
+
+
 def run_once(store=None, on_progress=None) -> List[dict]:
     """执行一轮采集。
 
@@ -164,4 +201,4 @@ def run_once(store=None, on_progress=None) -> List[dict]:
     return result
 
 
-__all__ = ["run_once", "enabled_fetchers"]
+__all__ = ["run_once", "enabled_fetchers", "order_for_admission"]

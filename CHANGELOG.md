@@ -237,3 +237,9 @@
 ### 改进
 
 - `docs/screenshots/`（站点文章发布流程的本地截图暂存目录）加入 `.gitignore`，保持工作区干净。受影响文件：`.gitignore`。
+
+## [v0.3.1] - 2026-12-28
+
+### 改进
+
+- 采集入队按来源质量排序：校验服务按采集来源累计真实校验结果（通过数/有效校验数，来自目标看护的 `deferred` 不参与），采集服务在入队前按来源拉普拉斯平滑通过率升序排列候选——队列 `LPUSH` 入队、超限时 `LTRIM` 保留头部，排在末尾的高质量来源代理优先留下，候选超额时不再由地址顺序随机决定去留。未知来源按中性质量 0.5 处理；统计读写失败时退化为原顺序，不阻塞采集。受影响文件：`config_center.py`、`helper/fetch.py`、`services/collector.py`、`services/validator.py`、`tests/run_selftest.py`。

@@ -36,6 +36,34 @@ def _stop(_signum=None, _frame=None):
     log.info("验证服务收到退出信号，准备停止")
 
 
+def _record_source_outcomes(proxies) -> None:
+    """把本批校验结果按采集来源累计，供采集端按来源质量排序入队。
+
+    只统计真实校验结果：``deferred``（目标看护跳过）与未落账的条目不参与，
+    通过记 passed+1、其余结果记 checked+1。统计失败不影响主流程。
+    """
+    totals = {}
+    for proxy in proxies or []:
+        outcome = getattr(proxy, "_check_outcome", "")
+        if not outcome or outcome == "deferred":
+            continue
+        names = getattr(proxy, "source", None) or []
+        if isinstance(names, str):
+            names = names.split("/")
+        passed_add = 1 if outcome == "pass" else 0
+        for name in names:
+            name = str(name).strip()
+            if not name:
+                continue
+            passed, checked = totals.get(name, (0, 0))
+            totals[name] = (passed + passed_add, checked + 1)
+    for name, (passed, checked) in totals.items():
+        try:
+            cc.record_fetcher_outcome(name, passed, checked)
+        except Exception:
+            pass
+
+
 def validate_batch(queue: ProxyQueue = None) -> dict:
     """消费一批待验代理并完成校验，返回统计。
 
@@ -69,7 +97,9 @@ def validate_batch(queue: ProxyQueue = None) -> dict:
 
     # v0.1.0：载荷携带采集来源，兼容旧的裸 ip:port 条目
     from ..db.queue import decode
-    stats = check([decode(item) for item in items], work_type="raw")
+    proxies = [decode(item) for item in items]
+    stats = check(proxies, work_type="raw")
+    _record_source_outcomes(proxies)
     # checked 已含全部条目（helper.check._run 维持 passed + failed + deferred
     # == checked），直接用它做分母；旧代码再 + failed 会把失败条数重复计入、
     # 稀释通过率。目标看护生效时 deferred 是"没验"而不是"失败"，同样剔除。
