@@ -728,8 +728,8 @@ def test_queue():
         check("超出上限时截断（修复无界增长 OOM 风险）",
               queue.depth() <= 3, queue.depth())
         kept = queue.pop_batch(10)
-        check("超限裁剪保留最新入队的数据（丢弃最旧的）",
-              kept == ["10.0.3.1:80", "10.0.3.2:80", "10.0.3.3:80"], kept)
+        check("超限裁剪保留尾部消费端（即将被消费的数据不被丢弃）",
+              kept == ["10.0.1.1:80", "10.0.1.2:80", "10.0.1.3:80"], kept)
     finally:
         cc.get_redis = original
         cc._bump_cache()
@@ -785,10 +785,10 @@ def test_queue_payload():
 
 
 def test_queue_admission_quality():
-    section("按来源质量排序入队")
+    section("按来源质量分流与优先入队")
     from .. import config_center as cc
     from ..db.queue import ProxyQueue, decode
-    from ..helper.fetch import order_for_admission
+    from ..helper.fetch import order_for_admission, split_for_admission
     from ..services import validator as vmod
     from .fake_redis import FakeRedis
 
@@ -801,29 +801,44 @@ def test_queue_admission_quality():
     ]
     ordered = order_for_admission(items, quality)
     order = [item["proxy"] for item in ordered]
-    check("低质量来源排在最前（裁剪时先丢弃）", order[0] == "2.2.2.2:80", order)
-    check("高质量来源排在最后（裁剪时优先保留）",
-          order[-2:] == ["1.1.1.1:80", "4.4.4.4:80"], order)
+    check("质量降序排列：高质量在前、低质量在后",
+          order[:2] == ["1.1.1.1:80", "4.4.4.4:80"] and order[-1] == "2.2.2.2:80", order)
     check("未知来源按中性质量排在中间",
-          order.index("3.3.3.3:80") > order.index("2.2.2.2:80")
-          and order.index("3.3.3.3:80") < order.index("1.1.1.1:80"), order)
-    check("多来源取最高质量", order.index("4.4.4.4:80") > order.index("3.3.3.3:80"), order)
+          order.index("1.1.1.1:80") < order.index("3.3.3.3:80") < order.index("2.2.2.2:80"), order)
+    check("多来源取最高质量", order.index("4.4.4.4:80") < order.index("3.3.3.3:80"), order)
     check("空输入返回空列表", order_for_admission([], quality) == [])
     check("质量表为空时不报错且保持条数",
           len(order_for_admission(items, None)) == len(items))
+
+    sp_quality = {"good": (90, 100), "awful": (2, 500), "bad": (1, 100),
+                  "lowA": (1, 1000), "lowB": (5, 1000)}
+    sp_items = [
+        {"proxy": "1.1.1.1:80", "source": "good"},
+        {"proxy": "2.2.2.2:80", "source": "awful"},
+        {"proxy": "3.3.3.3:80", "source": "unknown"},
+        {"proxy": "4.4.4.4:80", "source": "bad"},
+    ]
+    pri, norm = split_for_admission(sp_items, sp_quality)
+    pri_addr = [it["proxy"] for it in pri]
+    norm_addr = [it["proxy"] for it in norm]
+    check("低于 1% 平滑通过率归普通候选，其余与未知来源归优先",
+          norm_addr == ["2.2.2.2:80"]
+          and pri_addr == ["1.1.1.1:80", "3.3.3.3:80", "4.4.4.4:80"],
+          (pri_addr, norm_addr))
+    check("空输入分流返回两个空列表", split_for_admission([], sp_quality) == ([], []))
 
     fake = FakeRedis()
     original = cc.get_redis
     cc.get_redis = lambda: fake
     try:
-        fake.hset(cc.KEY_CONFIG, "QUEUE_MAX_LEN", "2")
+        fake.hset(cc.KEY_CONFIG, "QUEUE_MAX_LEN", "50")
         cc._bump_cache()
         cc.record_fetcher_outcome("goodsrc", 99, 100)
-        cc.record_fetcher_outcome("badsrc", 1, 100)
+        cc.record_fetcher_outcome("badsrc", 1, 1000)
         cc.record_fetcher_outcome("goodsrc", 1, 1)
         q = cc.get_fetcher_quality()
         check("质量统计按来源累计", q.get("goodsrc") == (100, 101), q)
-        check("低质量来源单独累计", q.get("badsrc") == (1, 100), q)
+        check("低质量来源单独累计", q.get("badsrc") == (1, 1000), q)
         cc.record_fetcher_stat("goodsrc", 12)
         q = cc.get_fetcher_quality()
         check("采集条数统计不覆盖质量统计", q.get("goodsrc") == (100, 101), q)
@@ -839,19 +854,64 @@ def test_queue_admission_quality():
         vmod._record_source_outcomes([p1, p2, p3, p4])
         q = cc.get_fetcher_quality()
         check("校验通过计入来源质量", q.get("goodsrc") == (101, 103), q)
-        check("多来源结果分别计入各自来源", q.get("badsrc") == (1, 101), q)
+        check("多来源结果分别计入各自来源", q.get("badsrc") == (1, 1001), q)
 
-        # 端到端：候选超额裁剪时保留高质量来源的代理
-        queue = ProxyQueue(fake)
+        # 优先候选 RPUSH 直达尾部：插到存量积压前面被消费
+        queue = ProxyQueue(FakeRedis())
+        queue.push_many(["5.5.5.1:80", "5.5.5.2:80"])
+        queue.push_many([], priority=[
+            {"proxy": "4.4.4.1:80", "source": "goodsrc"},
+            {"proxy": "4.4.4.2:80", "source": "unknownsrc"},
+        ])
+        popped = [decode(raw).proxy for raw in queue.pop_batch(10)]
+        check("优先候选插到历史积压前面被消费，普通候选随后",
+              popped == ["4.4.4.1:80", "4.4.4.2:80", "5.5.5.1:80", "5.5.5.2:80"], popped)
+
+        # 端到端：候选超额裁剪时保留优先候选、丢弃普通候选
+        fake.hset(cc.KEY_CONFIG, "QUEUE_MAX_LEN", "2")
+        cc._bump_cache()
+        queue2 = ProxyQueue(FakeRedis())
         candidates = [
             {"proxy": "7.7.7.1:80", "source": "badsrc"},
             {"proxy": "7.7.7.2:80", "source": "unknownsrc"},
             {"proxy": "7.7.7.3:80", "source": "goodsrc"},
         ]
-        queue.push_many(order_for_admission(candidates, cc.get_fetcher_quality()))
-        kept = [decode(raw).proxy for raw in queue.pop_batch(10)]
-        check("超额裁剪保留高质量来源的代理",
-              "7.7.7.3:80" in kept and "7.7.7.1:80" not in kept, kept)
+        priority, normal = split_for_admission(candidates, cc.get_fetcher_quality())
+        pushed = queue2.push_many(normal, priority=priority)
+        kept = [decode(raw).proxy for raw in queue2.pop_batch(10)]
+        check("入队返回普通与优先之和",
+              pushed == 3, pushed)
+        check("超限裁剪保留优先候选并丢弃普通候选",
+              kept == ["7.7.7.3:80", "7.7.7.2:80"], kept)
+
+        # 普通候选内部仍按质量降序（更好的先被 RPOP 消费）
+        q4 = ProxyQueue(FakeRedis())
+        _pri4, normal4 = split_for_admission([
+            {"proxy": "6.6.6.1:80", "source": "lowA"},
+            {"proxy": "6.6.6.2:80", "source": "lowB"},
+        ], sp_quality)
+        q4.push_many(normal4)
+        popped4 = [decode(raw).proxy for raw in q4.pop_batch(10)]
+        check("普通候选内部仍按质量优先", popped4 == ["6.6.6.2:80", "6.6.6.1:80"], popped4)
+
+        # 采集服务接线回归：collect_once 必须把优先候选传给 priority 参数
+        from ..services import collector as cm
+        fake.hset(cc.KEY_CONFIG, "QUEUE_MAX_LEN", "50")
+        cc._bump_cache()
+        original_run = cm.run_once
+        cm.run_once = lambda on_progress=None: [
+            {"proxy": "3.3.3.1:80", "source": ["badsrc"], "protocol": "http"},
+            {"proxy": "3.3.3.2:80", "source": ["goodsrc"], "protocol": "http"},
+            {"proxy": "3.3.3.3:80", "source": ["unknownsrc"], "protocol": "http"},
+        ]
+        try:
+            q5 = ProxyQueue(FakeRedis())
+            cm.collect_once(q5)
+        finally:
+            cm.run_once = original_run
+        popped5 = [decode(raw).proxy for raw in q5.pop_batch(10)]
+        check("collect_once 按来源质量分流接线正确",
+              popped5 == ["3.3.3.2:80", "3.3.3.3:80", "3.3.3.1:80"], popped5)
     finally:
         cc.get_redis = original
         cc._bump_cache()

@@ -12,7 +12,7 @@ from .. import config_center as cc
 from ..core.logging import attach_redis_sink, get_logger, set_log_level
 from ..core.version import VERSION
 from ..db.queue import ProxyQueue
-from ..helper.fetch import order_for_admission, run_once
+from ..helper.fetch import run_once, split_for_admission
 
 log = get_logger("collector")
 
@@ -51,9 +51,12 @@ def collect_once(queue: ProxyQueue = None) -> int:
         raise
     queue = queue or ProxyQueue()
     if proxies:
-        # 超限裁剪优先保留高质量来源的候选：按质量升序排列后再入队
-        proxies = order_for_admission(proxies, cc.get_fetcher_quality())
-    pushed = queue.push_many(proxies) if proxies else 0
+        # 验证端 RPOP 从尾部消费：优先候选 RPUSH 直达尾部、插到积压前面被验证；
+        # 普通候选 LPUSH 到头部排在后面，超限裁剪优先丢弃普通候选
+        priority, normal = split_for_admission(proxies, cc.get_fetcher_quality())
+        pushed = queue.push_many(normal, priority=priority)
+    else:
+        pushed = 0
 
     elapsed = round(time.perf_counter() - started, 2)
     cc.record_collector_stat(pushed)

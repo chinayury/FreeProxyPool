@@ -100,41 +100,62 @@ def _already_known(store, proxy_str: str) -> bool:
     return False
 
 
-def order_for_admission(proxies: List[dict], quality: dict = None) -> List[dict]:
-    """按来源质量升序排列采集结果，高质量条目排在末尾。
+#: 来源平滑通过率不低于该值视为优先候选；未验证过的新来源默认 0.5 归为优先。
+#: 免费代理整体通过率多在个位数百分比，1% 的分界线能把实测很差的源筛出去。
+PRIORITY_MIN_SCORE = 0.01
 
-    队列为 ``LPUSH`` 入队、超限时 ``LTRIM 0 max_len-1`` 保留头部——
-    即**最后入队的条目优先留下**。因此把高质量来源的代理放在列表末尾，
-    让它最后 LPUSH、落在头部，在候选超额被裁剪时优先保留。
+
+def _source_score(item, quality: dict) -> float:
+    names = item.get("source") if isinstance(item, dict) else None
+    if isinstance(names, str):
+        names = names.split("/")
+    scores = []
+    for name in names or []:
+        stats = quality.get(str(name).strip())
+        try:
+            passed, checked = int(stats[0]), int(stats[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if checked > 0:
+            scores.append((max(0, passed) + 1.0) / (checked + 2.0))
+    return max(scores) if scores else 0.5
+
+
+def order_for_admission(proxies: List[dict], quality: dict = None) -> List[dict]:
+    """按来源质量降序排列候选（高质量在前），供普通候选内部排序使用。
 
     来源质量 = 该条目所有来源中最高的拉普拉斯平滑通过率
     ``(passed + 1) / (checked + 2)``；未知来源取中性 0.5。
-    排序是稳定的（同分保持原有地址顺序），空/异常输入原样返回。
+    排序稳定，空/异常输入原样返回。
     """
     items = list(proxies or [])
     if not items:
         return []
     quality = quality or {}
-
-    def _score(item):
-        names = item.get("source") if isinstance(item, dict) else None
-        if isinstance(names, str):
-            names = names.split("/")
-        scores = []
-        for name in names or []:
-            stats = quality.get(str(name).strip())
-            try:
-                passed, checked = int(stats[0]), int(stats[1])
-            except (TypeError, ValueError, IndexError, KeyError):
-                continue
-            if checked > 0:
-                scores.append((max(0, passed) + 1.0) / (checked + 2.0))
-        return max(scores) if scores else 0.5
-
     try:
-        return sorted(items, key=_score)
+        return sorted(items, key=lambda it: _source_score(it, quality), reverse=True)
     except Exception:
         return items
+
+
+def split_for_admission(proxies: List[dict], quality: dict = None):
+    """把候选分为 ``(优先候选列表, 普通候选列表)``，各自按质量降序排列。
+
+    队列 ``LPUSH``（头部）+ 验证端 ``RPOP``（尾部）消费：优先候选应 ``RPUSH``
+    到尾部消费端，直接插到历史积压前面；普通候选 ``LPUSH`` 到头部，排在后面。
+    """
+    items = list(proxies or [])
+    if not items:
+        return [], []
+    quality = quality or {}
+    priority, normal = [], []
+    for item in items:
+        try:
+            score = _source_score(item, quality)
+        except Exception:
+            score = 0.5
+        (priority if score >= PRIORITY_MIN_SCORE else normal).append(item)
+    return order_for_admission(priority, quality), order_for_admission(normal, quality)
 
 
 def run_once(store=None, on_progress=None) -> List[dict]:
@@ -201,4 +222,5 @@ def run_once(store=None, on_progress=None) -> List[dict]:
     return result
 
 
-__all__ = ["run_once", "enabled_fetchers", "order_for_admission"]
+__all__ = ["run_once", "enabled_fetchers", "order_for_admission", "split_for_admission",
+           "PRIORITY_MIN_SCORE"]
