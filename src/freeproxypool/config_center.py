@@ -818,40 +818,82 @@ def record_fetcher_stat(name: str, count: int, *, trip_until: str = "") -> None:
         pass
 
 
+#: 来源通过率统计的半衰期（秒）：6 小时。越久远的校验结果权重越低，
+#: 避免历史大基数（如百万级校验的低通过率源）长期锁死质量评分。
+QUALITY_HALF_LIFE_SEC = 6 * 3600
+
+
+def _quality_decay_factor(stat: dict, now: float = None) -> float:
+    """按 ``quality_ts`` 距现在的时长计算指数衰减系数。
+
+    没有 ``quality_ts`` 的旧版本累计数据先折算半个原值，防止陈旧大基数继续主导。
+    """
+    now = time.time() if now is None else now
+    raw_ts = stat.get("quality_ts") if isinstance(stat, dict) else None
+    try:
+        ts = float(raw_ts) if raw_ts else 0.0
+    except (TypeError, ValueError):
+        ts = 0.0
+    if ts <= 0:
+        return 0.5
+    return 0.5 ** (max(0.0, now - ts) / QUALITY_HALF_LIFE_SEC)
+
+
+def _quality_counts(stat: dict, factor: float) -> tuple:
+    try:
+        prev_checked = float(stat.get("checked", 0) or 0)
+        prev_passed = float(stat.get("passed", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+    if prev_checked <= 0:
+        return 0.0, 0.0
+    return prev_passed * factor, prev_checked * factor
+
+
 def record_fetcher_outcome(name: str, passed: int, checked: int) -> None:
     """累加单源校验结果（通过数/有效校验数），供入队质量排序使用。
 
     与 ``record_fetcher_stat`` 共用 ``fetcher:<name>`` 同一份 JSON，
-    独立字段 ``passed`` / ``checked``，不覆盖采集条数统计。失败不影响主流程。
+    独立字段 ``passed`` / ``checked`` 与 ``quality_ts``（最后更新时间戳），
+    不覆盖采集条数统计。写入前先把历史值按半衰期衰减再累加。
+    失败不影响主流程。
     """
     checked = max(0, int(checked))
     passed = max(0, min(int(passed), checked))
     if checked == 0:
         return
     try:
+        now_ts = time.time()
         conn = get_redis()
         raw = conn.hget(KEY_STAT, "fetcher:%s" % name)
         try:
             stat = json.loads(raw or "{}")
         except (TypeError, ValueError):
             stat = {}
-        stat["checked"] = int(stat.get("checked", 0) or 0) + checked
-        stat["passed"] = int(stat.get("passed", 0) or 0) + passed
+        if not isinstance(stat, dict):
+            stat = {}
+        factor = _quality_decay_factor(stat, now_ts)
+        prev_passed, prev_checked = _quality_counts(stat, factor)
+        stat["checked"] = round(prev_checked + checked, 4)
+        stat["passed"] = round(prev_passed + passed, 4)
+        stat["quality_ts"] = round(now_ts, 3)
         conn.hset(KEY_STAT, "fetcher:%s" % name, json.dumps(stat, ensure_ascii=False))
     except Exception:
         pass
 
 
 def get_fetcher_quality() -> dict:
-    """返回 ``{源名: (passed, checked)}``；Redis 异常时返回空字典。
+    """返回 ``{源名: (passed, checked)}``（按当前时刻衰减后的估值）；异常时返回空字典。
 
-    读取失败时采集端按默认中性质量 0.5 处理，不会阻塞入队。
+    只读不写回：衰减在读取时计算，未再被校验的来源其统计会自然按半衰期缩小。
+    读取失败时采集端把来源当未验证处理，不会阻塞入队。
     """
     result = {}
     try:
         data = get_redis().hgetall(KEY_STAT) or {}
     except Exception:
         return result
+    now_ts = time.time()
     for key, raw in data.items():
         if not str(key).startswith("fetcher:"):
             continue
@@ -861,13 +903,11 @@ def get_fetcher_quality() -> dict:
             continue
         if not isinstance(stat, dict):
             continue
-        try:
-            checked = int(stat.get("checked", 0) or 0)
-            passed = int(stat.get("passed", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if checked > 0:
-            result[str(key)[len("fetcher:"):]] = (max(0, passed), checked)
+        factor = _quality_decay_factor(stat, now_ts)
+        prev_passed, prev_checked = _quality_counts(stat, factor)
+        if prev_checked > 0:
+            result[str(key)[len("fetcher:"):]] = (int(round(prev_passed)),
+                                                  int(round(prev_checked)))
     return result
 
 
@@ -1135,7 +1175,7 @@ __all__ = [
     "set_many", "reset", "coerce", "reset_connection_pool",
     "list_fetchers", "set_fetcher", "reset_fetcher", "is_fetcher_enabled",
     "get_fetcher_urls", "set_fetcher_urls", "record_fetcher_stat",
-    "record_fetcher_outcome", "get_fetcher_quality",
+    "record_fetcher_outcome", "get_fetcher_quality", "QUALITY_HALF_LIFE_SEC",
     "record_collector_stat", "is_known_fetcher", "breaker_state", "set_breaker",
     "trigger", "consume_trigger",
     "mark_stat", "get_stat", "get_stat_float",

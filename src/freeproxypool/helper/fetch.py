@@ -100,9 +100,16 @@ def _already_known(store, proxy_str: str) -> bool:
     return False
 
 
-#: 来源平滑通过率不低于该值视为优先候选；未验证过的新来源默认 0.5 归为优先。
+#: 来源平滑通过率不低于该值视为优先候选。
 #: 免费代理整体通过率多在个位数百分比，1% 的分界线能把实测很差的源筛出去。
 PRIORITY_MIN_SCORE = 0.01
+
+#: 拉普拉斯平滑先验：伪通过 0.5 / 伪样本 50，先验通过率恰为 1%（与优先阈值一致）。
+#: 未验证过的来源得分正好落在阈值上，能获得验证机会；优先级组内又排在
+#: 实测通过率高的来源之后，不会把优质源挤下去。
+PRIOR_PASSED = 0.5
+PRIOR_CHECKED = 50.0
+PRIOR_SCORE = PRIOR_PASSED / PRIOR_CHECKED
 
 
 def _source_score(item, quality: dict) -> float:
@@ -113,19 +120,19 @@ def _source_score(item, quality: dict) -> float:
     for name in names or []:
         stats = quality.get(str(name).strip())
         try:
-            passed, checked = int(stats[0]), int(stats[1])
+            passed, checked = float(stats[0]), float(stats[1])
         except (TypeError, ValueError, IndexError, KeyError):
             continue
         if checked > 0:
-            scores.append((max(0, passed) + 1.0) / (checked + 2.0))
-    return max(scores) if scores else 0.5
+            scores.append((max(0.0, passed) + PRIOR_PASSED) / (checked + PRIOR_CHECKED))
+    return max(scores) if scores else PRIOR_SCORE
 
 
 def order_for_admission(proxies: List[dict], quality: dict = None) -> List[dict]:
     """按来源质量降序排列候选（高质量在前），供普通候选内部排序使用。
 
     来源质量 = 该条目所有来源中最高的拉普拉斯平滑通过率
-    ``(passed + 1) / (checked + 2)``；未知来源取中性 0.5。
+    ``(passed + 0.5) / (checked + 50)``（prior 通过率 1%）；未知来源取先验分 1%。
     排序稳定，空/异常输入原样返回。
     """
     items = list(proxies or [])
@@ -153,7 +160,7 @@ def split_for_admission(proxies: List[dict], quality: dict = None):
         try:
             score = _source_score(item, quality)
         except Exception:
-            score = 0.5
+            score = PRIOR_SCORE
         (priority if score >= PRIORITY_MIN_SCORE else normal).append(item)
     return order_for_admission(priority, quality), order_for_admission(normal, quality)
 

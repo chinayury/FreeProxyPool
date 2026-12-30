@@ -792,7 +792,7 @@ def test_queue_admission_quality():
     from ..services import validator as vmod
     from .fake_redis import FakeRedis
 
-    quality = {"good": (90, 100), "bad": (1, 100)}
+    quality = {"good": (90, 100), "bad": (1, 1000)}
     items = [
         {"proxy": "1.1.1.1:80", "source": ["good"]},
         {"proxy": "2.2.2.2:80", "source": ["bad"]},
@@ -803,7 +803,7 @@ def test_queue_admission_quality():
     order = [item["proxy"] for item in ordered]
     check("质量降序排列：高质量在前、低质量在后",
           order[:2] == ["1.1.1.1:80", "4.4.4.4:80"] and order[-1] == "2.2.2.2:80", order)
-    check("未知来源按中性质量排在中间",
+    check("未知来源按先验质量排在中间",
           order.index("1.1.1.1:80") < order.index("3.3.3.3:80") < order.index("2.2.2.2:80"), order)
     check("多来源取最高质量", order.index("4.4.4.4:80") < order.index("3.3.3.3:80"), order)
     check("空输入返回空列表", order_for_admission([], quality) == [])
@@ -912,6 +912,56 @@ def test_queue_admission_quality():
         popped5 = [decode(raw).proxy for raw in q5.pop_batch(10)]
         check("collect_once 按来源质量分流接线正确",
               popped5 == ["3.3.3.2:80", "3.3.3.3:80", "3.3.3.1:80"], popped5)
+    finally:
+        cc.get_redis = original
+        cc._bump_cache()
+
+
+def test_fetcher_quality_decay():
+    section("来源质量统计时间衰减与先验对齐")
+    import json
+    import time as _time
+    from .. import config_center as cc
+    from ..helper import fetch as fetchmod
+    from .fake_redis import FakeRedis
+
+    fake = FakeRedis()
+    original = cc.get_redis
+    cc.get_redis = lambda: fake
+    try:
+        # 无时间戳的旧累计数据在下次写入时先按半个原值折算，保留采集统计字段
+        fake.hset(cc.KEY_STAT, "fetcher:legacy",
+                  json.dumps({"total": 999, "checked": 10000, "passed": 500}))
+        cc.record_fetcher_outcome("legacy", 0, 100)
+        raw = json.loads(fake.hget(cc.KEY_STAT, "fetcher:legacy"))
+        check("无时间戳旧数据写入前按半个原值折算",
+              raw["checked"] == 5100 and raw["passed"] == 250, raw)
+        check("写入后记录质量时间戳且不覆盖采集统计",
+              raw.get("quality_ts", 0) > 0 and raw.get("total") == 999, raw)
+
+        # 读取时按已过去时间衰减估值，但不写回 Redis
+        raw["quality_ts"] = round(_time.time() - cc.QUALITY_HALF_LIFE_SEC, 3)
+        fake.hset(cc.KEY_STAT, "fetcher:legacy", json.dumps(raw))
+        got = cc.get_fetcher_quality().get("legacy")
+        check("读取按半衰期衰减估值（一个半衰期后约为一半）",
+              bool(got) and abs(got[1] - 2550) <= 2 and abs(got[0] - 125) <= 1, got)
+        after = json.loads(fake.hget(cc.KEY_STAT, "fetcher:legacy"))
+        check("读取衰减估值不写回 Redis", after["checked"] == 5100, after)
+
+        # 先验对齐：未知来源得分 = 先验 1% = 优先阈值，优先级组内排在实测优质源之后
+        score_unknown = fetchmod._source_score({"source": "never"}, {})
+        check("未知来源得分等于先验且等于优先阈值",
+              abs(score_unknown - fetchmod.PRIOR_SCORE) < 1e-9
+              and abs(fetchmod.PRIOR_SCORE - fetchmod.PRIORITY_MIN_SCORE) < 1e-9,
+              score_unknown)
+        pri, norm = fetchmod.split_for_admission([{"proxy": "1.2.3.4:80", "source": "never"}], {})
+        check("未验证新来源归为优先候选", len(pri) == 1 and not norm, (pri, norm))
+        ordered = fetchmod.order_for_admission([
+            {"proxy": "1.1.1.1:80", "source": "never"},
+            {"proxy": "2.2.2.2:80", "source": "proven"},
+        ], {"proven": (80, 100)})
+        check("实测优质源在优先组内排在未知新来源之前",
+              ordered[0]["proxy"] == "2.2.2.2:80", ordered)
     finally:
         cc.get_redis = original
         cc._bump_cache()
@@ -3794,7 +3844,7 @@ def main() -> int:
                test_config_fail_closed, test_config_validation,
                test_login_lock_key, test_validators,
                test_storage, test_blacklist, test_blacklist_backoff_integration,
-               test_queue, test_queue_payload, test_queue_admission_quality,
+               test_queue, test_queue_payload, test_queue_admission_quality, test_fetcher_quality_decay,
                test_dispatch, test_gateway, test_admin_chain,
                test_rate_limit, test_trusted_proxy,
                test_fetchers, test_fetch_zero_result_trips, test_source_catalog,
