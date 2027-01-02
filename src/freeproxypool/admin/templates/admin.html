@@ -69,6 +69,7 @@ tbody tr:hover{background:var(--primary-soft)}
 tbody tr:last-child td{border-bottom:none}
 .empty{text-align:center;color:var(--text2);padding:28px}
 .hint{font-size:11.5px;color:var(--text2);line-height:1.5}
+.hint svg{width:14px;height:14px;vertical-align:-2px}
 /* 登录页 */
 #login{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
       background:radial-gradient(1100px 560px at 15% -10%,#e0fff8 0%,transparent 60%),
@@ -104,7 +105,7 @@ tbody tr:last-child td{border-bottom:none}
 .sidebar-foot{margin:14px 10px 10px;padding:12px 12px;border-top:1px solid var(--border);
               display:flex;align-items:center;justify-content:space-between;font-size:12px}
 /* 主内容区 */
-#main{margin-left:var(--sidebar);padding:26px 30px;max-width:1440px}
+#main{flex:1 1 auto;min-width:0;margin-left:var(--sidebar);padding:26px 30px;max-width:1440px}
 #topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;
         flex-wrap:wrap;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--border)}
 #topbar h2{margin:0;font-size:21px;font-weight:700;letter-spacing:-.3px}
@@ -1067,7 +1068,7 @@ function configRow(i){
             (i.max!==undefined?' max="'+esc(i.max)+'"':'')+'>';
   }
   return '<div class="row"><div style="flex:0 0 230px"><label class="mono">'+esc(i.key)+'</label>'+
-    '<div class="hint">'+esc(desc)+(i.secure?' <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>':'')+'</div></div>'+
+    '<div class="hint">'+esc(desc)+(i.secure?' <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>':'')+'</div></div>'+
     '<div style="flex:1">'+input+
     (i.require_restart?'<div class="hint">'+esc(t('cfg.restart'))+'</div>':'')+'</div></div>';
 }

@@ -3112,6 +3112,94 @@ def test_progress_validator_cycle():
         cc.get_redis = original_get
 
 
+def test_progress_cycle_rollover():
+    section("长任务进度：持续入队下周期滚动与 UI 修复")
+    from pathlib import Path
+    from .. import config_center as cc
+    from ..services import validator as vmod
+    from ..helper import progress
+    from .fake_redis import FakeRedis
+
+    fake = FakeRedis()
+    original_get = cc.get_redis
+    cc.get_redis = lambda: fake
+    original_check = vmod.check
+    saved_cycle = dict(vmod._cycle)
+
+    def _fake_check(items, work_type="raw"):
+        return {"checked": len(items), "passed": 0, "failed": len(items),
+                "added": 0, "removed": 0}
+
+    class _SteadyQueue:
+        def __init__(self):
+            self.depth_value = 400
+            self.empty = False
+
+        def depth(self):
+            return self.depth_value
+
+        def pop_batch(self, size):
+            return [] if self.empty else ["1.2.3.4:80"] * min(size, vmod.BATCH_SIZE)
+
+    vmod.check = _fake_check
+    try:
+        queue = _SteadyQueue()
+        progress.clear("check")
+        vmod._cycle.update({"total": 0, "checked": 0, "started_at": 0.0})
+        vmod.validate_batch(queue)
+        item = progress.read("check")
+        check("新周期首批总量取起始深度、已校验为本批数",
+              item.get("total") == 400 and item.get("checked") == 200, item)
+
+        vmod.validate_batch(queue)          # 累计将达 400，触发滚动而非累加超额
+        item = progress.read("check")
+        check("达到初始估算量后滚动新周期，分子不超分母且不恒为 100%",
+              item.get("checked") == 200 and item.get("total") == 400
+              and item.get("progress_percent", 100) < 100 and item.get("status") == "running", item)
+
+        # 超时周期同样滚动，并刷新开始时间
+        vmod._cycle.update({"total": 100000, "checked": 500,
+                            "started_at": time.time() - vmod.CYCLE_MAX_SECONDS - 10})
+        old_started = vmod._cycle["started_at"]
+        queue.depth_value = 50000
+        vmod.validate_batch(queue)
+        item = progress.read("check")
+        check("周期超时滚动新周期并刷新开始时间",
+              item.get("checked") == 200 and item.get("total") == 50000
+              and item.get("started_at", 0) > old_started, item)
+
+        # 持续入队永不抽空时，任意批次后 checked <= total
+        queue.depth_value = 250
+        invariant_ok = True
+        for _ in range(8):
+            vmod.validate_batch(queue)
+            cur = progress.read("check")
+            if cur.get("checked", 0) > cur.get("total", 0) or not (0 <= cur.get("progress_percent", 0) <= 100):
+                invariant_ok = False
+        check("持续入队连续多批始终满足 checked <= total 与 0<=百分比<=100", invariant_ok)
+
+        # 队列抽空后正常完结并清零周期状态
+        queue.empty = True
+        vmod.validate_batch(queue)
+        item = progress.read("check")
+        check("队列抽空后完成且周期字段全部复位",
+              item.get("status") == "done" and item.get("checked", 0) <= item.get("total", 0)
+              and vmod._cycle["total"] == 0 and vmod._cycle["started_at"] == 0.0, item)
+
+        # UI 缺陷修复锚点：#main flex/min-width 与锁图标尺寸
+        html_path = Path(__file__).resolve().parents[1] / "admin" / "templates" / "admin.html"
+        html_text = html_path.read_text(encoding="utf-8")
+        check("管理后台 #main 具备 flex:1 1 auto 与 min-width:0",
+              "#main{flex:1 1 auto;min-width:0;" in html_text)
+        check("管理后台说明图标具备 14px 显式尺寸约束",
+              ".hint svg{width:14px;height:14px" in html_text and '<svg width="14" height="14"' in html_text)
+    finally:
+        vmod.check = original_check
+        vmod._cycle.clear()
+        vmod._cycle.update(saved_cycle)
+        cc.get_redis = original_get
+
+
 def test_progress_api():
     section("长任务进度 API")
     from .. import config_center as cc
@@ -3858,7 +3946,8 @@ def main() -> int:
                test_socks_model_and_queue, test_socks_sources,
                test_socks_probe_end_to_end, test_socks_check_pipeline, test_socks_api,
                test_progress_store, test_progress_fail_soft,
-               test_progress_callbacks, test_progress_validator_cycle, test_progress_api,
+               test_progress_callbacks, test_progress_validator_cycle, test_progress_cycle_rollover,
+               test_progress_api,
                test_region_index, test_region_index_degrade,
                test_region_index_lifecycle, test_region_api,
                test_attribute_stability,

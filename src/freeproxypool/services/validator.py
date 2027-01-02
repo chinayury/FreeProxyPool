@@ -22,12 +22,15 @@ log = get_logger("validator")
 BATCH_SIZE = 200
 #: 队列为空时的休眠秒数
 IDLE_SLEEP = 3
+#: 队列校验进度统计周期的最长秒数：采集持续入队时队列可能长期抽不空，
+#: 到期后按当前队列深度滚动开启新周期，保证进度能正常收口。
+CYCLE_MAX_SECONDS = 600
 
 _running = True
 
 #: 当前"抽干待验队列"这一轮的进度状态（P1-3）
 #: total = 本轮开始时的队列深度；checked = 本轮已校验条数
-_cycle = {"total": 0, "checked": 0}
+_cycle = {"total": 0, "checked": 0, "started_at": 0.0}
 
 
 def _stop(_signum=None, _frame=None):
@@ -82,16 +85,18 @@ def validate_batch(queue: ProxyQueue = None) -> dict:
             depth = 0
         _cycle["total"] = depth
         _cycle["checked"] = 0
+        _cycle["started_at"] = time.time()
         if depth:
             progress.start("check", depth, "正在校验待验队列")
 
     items = queue.pop_batch(BATCH_SIZE)
     if not items:
         if _cycle["total"]:
-            progress.finish("check", checked=_cycle["checked"],
+            progress.finish("check", checked=min(_cycle["checked"], _cycle["total"]),
                             total=_cycle["total"], message="待验队列已抽干")
             _cycle["total"] = 0
             _cycle["checked"] = 0
+            _cycle["started_at"] = 0.0
         return {"checked": 0, "passed": 0, "failed": 0, "deferred": 0,
                 "added": 0, "removed": 0}
 
@@ -113,10 +118,28 @@ def validate_batch(queue: ProxyQueue = None) -> dict:
     cc.mark_stat("check:total",
                  int(cc.get_stat("check:total", 0)) + stats.get("checked", 0))
 
-    _cycle["checked"] += len(items)
-    if not _cycle["total"]:
-        # 起始深度没测到（并发下队列可能被别的进程抽空），至少保证总量不小于已校验数
-        _cycle["total"] = _cycle["checked"]
+    now = time.time()
+    if _cycle["total"] and (
+        _cycle["checked"] + len(items) >= _cycle["total"]
+        or (now - (_cycle.get("started_at") or now)) > CYCLE_MAX_SECONDS
+    ):
+        # 已处理完本轮初始估算量，或周期超时仍在持续入队：
+        # 收口当前周期并按最新队列深度滚动开启新周期，避免 checked 无限大于 total。
+        try:
+            new_depth = queue.depth()
+        except Exception:
+            new_depth = 0
+        _cycle["total"] = max(new_depth, len(items))
+        _cycle["checked"] = len(items)
+        _cycle["started_at"] = now
+        progress.start("check", _cycle["total"], "正在校验待验队列")
+    else:
+        _cycle["checked"] += len(items)
+        # 起始深度没测到或并发队列比估算更深时，总量不小于已校验数
+        _cycle["total"] = max(_cycle["total"], _cycle["checked"])
+        if not _cycle.get("started_at"):
+            _cycle["started_at"] = now
+
     progress.update("check", checked=_cycle["checked"], total=_cycle["total"],
                     passed=stats.get("passed", 0), failed=stats.get("failed", 0),
                     message="已校验 %d/%d 条" % (_cycle["checked"], _cycle["total"]))

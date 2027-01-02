@@ -256,3 +256,11 @@
 
 - 来源质量统计引入时间衰减，避免历史大基数锁死评分：此前 `passed` / `checked` 只做全量累加，像 `murongpig` 这类已累计上百万次校验的源，近期真实通过率变化很难反映到排序分上。现写入前按 6 小时半衰期衰减历史值再累加，并记录 `quality_ts`；读取时按当前时刻计算衰减估值（不写回 Redis），无时间戳的旧数据先按半个原值折算。与采集条数统计共用 `fetcher:<name>` JSON 互不干扰。受影响文件：`config_center.py`、`tests/run_selftest.py`。
 - 拉普拉斯平滑先验对齐优先阈值：先验改为伪通过 0.5 / 伪样本 50（先验通过率 1%），未知来源得分恰为优先阈值（未验证新来源仍优先获得验证机会），且在优先级组内排序时排在实测优质源之后，不再挤占优质候选的位置。受影响文件：`helper/fetch.py`、`tests/run_selftest.py`。
+
+## [v0.3.4] - 2027-01-03
+
+### 修复
+
+- 队列校验进度在持续入队下「分子大于分母、恒 100% 且一直运行中」：`validate_batch` 的 `_cycle` 原先只在待验队列彻底抽空时重置；采集持续入队时队列长期抽不空，`checked` 无限累加（实测超过 145 万）而 `total` 停留在初始深度（如 49600），导致进度百分比被截断在 100%、耗时无限增长。现周期达到初始估算量或超过 `CYCLE_MAX_SECONDS`（600 秒）即按当前队列深度滚动开启新周期（重置开始时间与计数），抽空结束及所有更新路径均保证 `checked <= total`。受影响文件：`services/validator.py`、`tests/run_selftest.py`。
+- 管理后台主内容区 `#main` 布局溢出风险：登录后 `#app` 为 `display:flex`，`#main` 作为弹性子项原先未声明 `flex` 与 `min-width:0`，宽表格下受默认 `min-width:auto` 限制可能撑出横向溢出。补充 `flex:1 1 auto;min-width:0` 声明。受影响文件：`admin/templates/admin.html`。
+- 管理后台参数配置页锁图标放大：参数说明 `.hint` 内的锁图标 `<svg>` 原先没有宽高属性，CSS 仅限制了 `.btn svg`、`.nav-item svg`、`.logo svg`，浏览器按默认 300×150 渲染。给 `.hint svg` 增加 `14px` 尺寸样式并在图标标签上写入 `width="14" height="14"`。受影响文件：`admin/templates/admin.html`、`tests/run_selftest.py`。
